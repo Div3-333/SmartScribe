@@ -32,8 +32,9 @@ async fn analyze_canvas_internal(
 
     match provider.as_str() {
         "gemini" => {
+            // Using v1 endpoint and gemini-1.5-flash-latest for better compatibility
             let url = format!(
-                "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={}",
+                "https://generativelanguage.googleapis.com/v1/models/gemini-1.5-flash-latest:generateContent?key={}",
                 api_key
             );
 
@@ -57,7 +58,7 @@ async fn analyze_canvas_internal(
                 }
             });
 
-            println!("Backend: Sending request to Gemini...");
+            println!("Backend: Sending request to Gemini (v1/flash-latest)...");
             let response = client
                 .post(url)
                 .json(&payload)
@@ -151,7 +152,7 @@ async fn analyze_canvas_internal(
              let url = "https://api.anthropic.com/v1/messages";
             
             let payload = json!({
-                "model": "claude-3-5-sonnet-20240620",
+                "model": "claude-3-5-sonnet-latest",
                 "max_tokens": 1000,
                 "messages": [
                     {
