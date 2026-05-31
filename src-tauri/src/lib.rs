@@ -1,22 +1,20 @@
-use serde::{Deserialize, Serialize};
 use reqwest::Client;
 use serde_json::json;
-use tauri::Manager;
 use tauri_plugin_store::StoreExt;
 
 #[tauri::command]
-pub async fn analyze_canvas(
+async fn analyze_canvas_internal(
     handle: tauri::AppHandle,
     image_base64: String, 
     prompt: String
 ) -> Result<String, String> {
-    // 1. Get API Key & Provider from Store
-    let stores = handle.store("settings.json");
-    let api_key = stores.get("api_key")
+    let store = handle.store("settings.json").map_err(|e| e.to_string())?;
+    
+    let api_key = store.get("api_key")
         .and_then(|v| v.as_str().map(|s| s.to_string()))
         .ok_or("API Key not found. Please set it in settings.")?;
 
-    let provider = stores.get("api_provider")
+    let provider = store.get("api_provider")
         .and_then(|v| v.as_str().map(|s| s.to_string()))
         .unwrap_or_else(|| "gemini".to_string());
 
@@ -71,7 +69,6 @@ pub async fn analyze_canvas(
             Ok(text)
         },
         "openai" => {
-            // Note: In a production app, we would use gpt-4o for vision
             let url = "https://api.openai.com/v1/chat/completions";
             
             let payload = json!({
@@ -170,7 +167,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::default().build())
-        .invoke_handler(tauri::generate_handler![analyze_canvas])
+        .invoke_handler(tauri::generate_handler![analyze_canvas_internal])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

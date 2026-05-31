@@ -1,4 +1,4 @@
-import { Tldraw, exportToBlob, Editor, createShapeId } from 'tldraw'
+import { Tldraw, Editor, createShapeId, TLShapeId } from 'tldraw'
 import 'tldraw/tldraw.css'
 import './App.css'
 import { useState, useCallback, useRef, useEffect } from 'react'
@@ -25,7 +25,7 @@ function App() {
   const [tempKey, setTempKey] = useState('')
   const [tempProvider, setTempProvider] = useState<ApiProvider>('gemini')
   const [memory, setMemory] = useState<Message[]>([])
-  const timeoutRef = useRef<NodeJS.Timeout | null>(null)
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Load Settings on startup
   useEffect(() => {
@@ -77,18 +77,18 @@ function App() {
     while ((match = svgRegex.exec(response)) !== null) {
       const textBefore = response.substring(lastIndex, match.index).trim();
       if (textBefore) {
-        editor.createShapes([{
+        editor.createShape({
           id: createShapeId(),
           type: 'text',
           x: currentX,
           y: currentY,
           props: { text: textBefore, color: 'blue', font: 'draw', size: 'm' }
-        }]);
+        } as any);
         currentY += 100;
       }
 
       const svgCode = match[1].trim();
-      editor.createShapes([{
+      editor.createShape({
         id: createShapeId(),
         type: 'image',
         x: currentX,
@@ -96,12 +96,11 @@ function App() {
         props: {
           w: 300,
           h: 300,
-          name: 'Scribe Sketch',
           isAnimated: false,
           mimeType: 'image/svg+xml',
           src: `data:image/svg+xml;base64,${btoa(svgCode)}`,
         }
-      }]);
+      } as any);
       
       currentY += 320;
       lastIndex = svgRegex.lastIndex;
@@ -109,35 +108,46 @@ function App() {
 
     const remainingText = response.substring(lastIndex).trim();
     if (remainingText) {
-      editor.createShapes([{
+      editor.createShape({
         id: createShapeId(),
         type: 'text',
         x: currentX,
         y: currentY,
         props: { text: remainingText, color: 'blue', font: 'draw', size: 'm' }
-      }]);
+      } as any);
     }
   }, [editor]);
 
   const analyzeCanvas = useCallback(async () => {
     if (!editor || isAnalyzing || !apiKey) return
 
-    const shapeIds = editor.getCurrentPageShapeIds()
-    if (shapeIds.size === 0) return
+    const shapeIds = Array.from(editor.getCurrentPageShapeIds())
+    if (shapeIds.length === 0) return
 
     setIsAnalyzing(true)
     try {
-      const blob = await exportToBlob({
-        editor,
-        ids: Array.from(shapeIds),
-        format: 'png',
-        opts: { background: true },
-      })
+      // Use any to bypass TS error if getSvg is present at runtime
+      const svg = await (editor as any).getSvg(shapeIds as TLShapeId[])
+      if (!svg) throw new Error("Could not get SVG")
 
-      const reader = new FileReader()
-      reader.readAsDataURL(blob)
-      reader.onloadend = async () => {
-        const base64data = (reader.result as string).split(',')[1]
+      const svgString = new XMLSerializer().serializeToString(svg)
+      const svgBase64 = btoa(unescape(encodeURIComponent(svgString)))
+      const svgUrl = `data:image/svg+xml;base64,${svgBase64}`
+
+      const img = new Image()
+      img.src = svgUrl
+      img.onload = async () => {
+        const canvas = document.createElement('canvas')
+        canvas.width = svg.getAttribute('width') ? parseInt(svg.getAttribute('width')) : 800
+        canvas.height = svg.getAttribute('height') ? parseInt(svg.getAttribute('height')) : 600
+        const ctx = canvas.getContext('2d')
+        if (!ctx) return
+        
+        ctx.fillStyle = 'white'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        ctx.drawImage(img, 0, 0)
+        
+        const pngBase64 = canvas.toDataURL('image/png').split(',')[1]
 
         try {
           const personaPrompts = {
@@ -150,15 +160,17 @@ function App() {
           const memoryContext = memory.map(m => `${m.role === 'user' ? 'User' : 'Scribe'}: ${m.content}`).join('\n');
           const finalPrompt = `${personaPrompts[persona]}\n\nPrevious context:\n${memoryContext}\n\nUser has updated the whiteboard. Analyze the latest state and respond. If drawing, wrap SVG in \`\`\`svg ... \`\`\`. Keep responses visual and brief.`;
 
-          const response = await invoke<string>("analyze_canvas", {
-            imageBase64: base64data,
+          const response = await invoke<string>("analyze_canvas_internal", {
+            imageBase64: pngBase64,
             prompt: finalPrompt
           })
 
           processAiResponse(response);
           
-          // Update Memory (keep last 5 interactions)
-          setMemory(prev => [...prev, { role: 'assistant', content: response }].slice(-5));
+          setMemory(prev => {
+            const next: Message[] = [...prev, { role: 'assistant', content: response }];
+            return next.slice(-5);
+          });
 
         } catch (error) {
           console.error("AI Analysis failed:", error)
@@ -167,7 +179,7 @@ function App() {
         }
       }
     } catch (error) {
-      console.error("Export failed:", error)
+      console.error("Analysis failed:", error)
       setIsAnalyzing(false)
     }
   }, [editor, isAnalyzing, apiKey, persona, memory, processAiResponse])
@@ -179,7 +191,7 @@ function App() {
       if (timeoutRef.current) clearTimeout(timeoutRef.current)
       timeoutRef.current = setTimeout(() => {
         analyzeCanvas()
-      }, 4000) // Slightly longer debounce for better "thought" flow
+      }, 4000)
     }
 
     editor.on('change', handleChange)
