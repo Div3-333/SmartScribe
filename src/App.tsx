@@ -25,39 +25,63 @@ function App() {
   const [tempKey, setTempKey] = useState('')
   const [tempProvider, setTempProvider] = useState<ApiProvider>('gemini')
   const [memory, setMemory] = useState<Message[]>([])
+  const [isStoreReady, setIsStoreReady] = useState(false)
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Load Settings on startup
   useEffect(() => {
-    Promise.all([
-      store.get<string>('api_key'),
-      store.get<ApiProvider>('api_provider'),
-      store.get<Persona>('last_persona')
-    ]).then(([key, provider, lastPersona]) => {
-      if (key) setApiKey(key);
-      if (provider) {
-        setApiProvider(provider);
-        setTempProvider(provider);
+    const loadSettings = async () => {
+      try {
+        const key = await store.get<string>('api_key');
+        const provider = await store.get<ApiProvider>('api_provider');
+        const lastPersona = await store.get<Persona>('last_persona');
+        
+        if (key) setApiKey(key);
+        if (provider) {
+          setApiProvider(provider);
+          setTempProvider(provider);
+        }
+        if (lastPersona) setPersona(lastPersona);
+      } catch (err) {
+        console.error("Failed to load settings:", err);
+      } finally {
+        setIsStoreReady(true);
       }
-      if (lastPersona) setPersona(lastPersona);
-    });
+    };
+    loadSettings();
   }, []);
 
   const saveSettings = async () => {
-    if (!tempKey.trim()) return;
-    await store.set('api_key', tempKey);
-    await store.set('api_provider', tempProvider);
-    await store.save();
-    setApiKey(tempKey);
-    setApiProvider(tempProvider);
-    setShowSettings(false);
+    if (!tempKey.trim()) {
+      alert("Please enter an API key.");
+      return;
+    }
+    
+    try {
+      setIsStoreReady(false);
+      await store.set('api_key', tempKey);
+      await store.set('api_provider', tempProvider);
+      await store.save();
+      setApiKey(tempKey);
+      setApiProvider(tempProvider);
+      setShowSettings(false);
+    } catch (err) {
+      console.error("Failed to save settings:", err);
+      alert("Failed to save settings. Please check the console for details.");
+    } finally {
+      setIsStoreReady(true);
+    }
   };
 
   const updatePersona = async (p: Persona) => {
     setPersona(p);
     setMemory([]); // Clear memory on persona switch for fresh context
-    await store.set('last_persona', p);
-    await store.save();
+    try {
+      await store.set('last_persona', p);
+      await store.save();
+    } catch (err) {
+      console.error("Failed to save persona:", err);
+    }
   };
 
   const handleMount = useCallback((editor: Editor) => {
@@ -126,7 +150,6 @@ function App() {
 
     setIsAnalyzing(true)
     try {
-      // Use any to bypass TS error if getSvg is present at runtime
       const svg = await (editor as any).getSvg(shapeIds as TLShapeId[])
       if (!svg) throw new Error("Could not get SVG")
 
@@ -200,6 +223,10 @@ function App() {
       if (timeoutRef.current) clearTimeout(timeoutRef.current)
     }
   }, [editor, analyzeCanvas, apiKey])
+
+  if (!isStoreReady) {
+    return <div className="loading-screen">Initializing SmartScribe...</div>
+  }
 
   return (
     <div className="whiteboard-container">

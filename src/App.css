@@ -168,6 +168,18 @@ button:hover { background: #2666be; }
   animation: pulse 1.5s infinite;
 }
 
+.loading-screen {
+  position: fixed;
+  inset: 0;
+  background: #f0f2f5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: sans-serif;
+  color: #666;
+  font-size: 18px;
+}
+
 @keyframes pulse {
   0% { opacity: 0.6; }
   50% { opacity: 1; }
