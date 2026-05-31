@@ -36,8 +36,12 @@ function App() {
         const provider = await store.get<ApiProvider>('api_provider');
         const lastPersona = await store.get<Persona>('last_persona');
         
-        if (key) setApiKey(key);
+        if (key) {
+          console.log("Frontend: API Key loaded");
+          setApiKey(key);
+        }
         if (provider) {
+          console.log("Frontend: Provider loaded:", provider);
           setApiProvider(provider);
           setTempProvider(provider);
         }
@@ -65,6 +69,7 @@ function App() {
       setApiKey(tempKey);
       setApiProvider(tempProvider);
       setShowSettings(false);
+      console.log("Frontend: Settings saved successfully");
     } catch (err) {
       console.error("Failed to save settings:", err);
       alert("Failed to save settings. Please check the console for details.");
@@ -90,6 +95,7 @@ function App() {
 
   const processAiResponse = useCallback((response: string) => {
     if (!editor) return;
+    console.log("Frontend: Processing AI response:", response);
 
     const svgRegex = /```svg([\s\S]*?)```/g;
     let lastIndex = 0;
@@ -148,29 +154,40 @@ function App() {
     const shapeIds = Array.from(editor.getCurrentPageShapeIds())
     if (shapeIds.length === 0) return
 
+    console.log("Frontend: Starting canvas analysis...");
     setIsAnalyzing(true)
     try {
-      const svg = await (editor as any).getSvg(shapeIds as TLShapeId[])
-      if (!svg) throw new Error("Could not get SVG")
+      // Use getSvgString as it's definitely in the v5 types
+      const result = await editor.getSvgString(shapeIds as TLShapeId[])
+      if (!result || !result.svg) throw new Error("Could not get SVG string")
+      
+      const svgString = result.svg;
+      const width = result.width || 800;
+      const height = result.height || 600;
 
-      const svgString = new XMLSerializer().serializeToString(svg)
       const svgBase64 = btoa(unescape(encodeURIComponent(svgString)))
       const svgUrl = `data:image/svg+xml;base64,${svgBase64}`
 
       const img = new Image()
       img.src = svgUrl
       img.onload = async () => {
+        console.log("Frontend: SVG image loaded for PNG conversion");
         const canvas = document.createElement('canvas')
-        canvas.width = svg.getAttribute('width') ? parseInt(svg.getAttribute('width')) : 800
-        canvas.height = svg.getAttribute('height') ? parseInt(svg.getAttribute('height')) : 600
+        canvas.width = width
+        canvas.height = height
         const ctx = canvas.getContext('2d')
-        if (!ctx) return
+        if (!ctx) {
+          console.error("Frontend: Failed to get canvas context");
+          setIsAnalyzing(false);
+          return;
+        }
         
         ctx.fillStyle = 'white'
         ctx.fillRect(0, 0, canvas.width, canvas.height)
         ctx.drawImage(img, 0, 0)
         
         const pngBase64 = canvas.toDataURL('image/png').split(',')[1]
+        console.log("Frontend: PNG conversion complete, invoking backend...");
 
         try {
           const personaPrompts = {
@@ -188,6 +205,7 @@ function App() {
             prompt: finalPrompt
           })
 
+          console.log("Frontend: Backend response received");
           processAiResponse(response);
           
           setMemory(prev => {
@@ -196,13 +214,18 @@ function App() {
           });
 
         } catch (error) {
-          console.error("AI Analysis failed:", error)
+          console.error("Frontend: Backend invocation failed:", error);
+          alert(`AI Analysis Error: ${error}`);
         } finally {
           setIsAnalyzing(false)
         }
       }
+      img.onerror = (err) => {
+        console.error("Frontend: Image loading failed:", err);
+        setIsAnalyzing(false);
+      }
     } catch (error) {
-      console.error("Analysis failed:", error)
+      console.error("Frontend: Analysis failed:", error)
       setIsAnalyzing(false)
     }
   }, [editor, isAnalyzing, apiKey, persona, memory, processAiResponse])

@@ -8,15 +8,25 @@ async fn analyze_canvas_internal(
     image_base64: String, 
     prompt: String
 ) -> Result<String, String> {
-    let store = handle.store("settings.json").map_err(|e| e.to_string())?;
+    println!("Backend: analyze_canvas_internal called");
+    
+    let store = handle.store("settings.json").map_err(|e| {
+        println!("Backend Error: Failed to open store: {}", e);
+        e.to_string()
+    })?;
     
     let api_key = store.get("api_key")
         .and_then(|v| v.as_str().map(|s| s.to_string()))
-        .ok_or("API Key not found. Please set it in settings.")?;
+        .ok_or_else(|| {
+            println!("Backend Error: API Key not found in store");
+            "API Key not found. Please set it in settings.".to_string()
+        })?;
 
     let provider = store.get("api_provider")
         .and_then(|v| v.as_str().map(|s| s.to_string()))
         .unwrap_or_else(|| "gemini".to_string());
+
+    println!("Backend: Using provider: {}", provider);
 
     let client = Client::new();
 
@@ -47,25 +57,38 @@ async fn analyze_canvas_internal(
                 }
             });
 
+            println!("Backend: Sending request to Gemini...");
             let response = client
                 .post(url)
                 .json(&payload)
                 .send()
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| {
+                    println!("Backend Error: Network request failed: {}", e);
+                    e.to_string()
+                })?;
 
             if !response.status().is_success() {
+                let status = response.status();
                 let err_body = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-                return Err(format!("Gemini API Error: {}", err_body));
+                println!("Backend Error: Gemini API returned status {}: {}", status, err_body);
+                return Err(format!("Gemini API Error ({}): {}", status, err_body));
             }
 
-            let response_json: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+            let response_json: serde_json::Value = response.json().await.map_err(|e| {
+                println!("Backend Error: Failed to parse Gemini response: {}", e);
+                e.to_string()
+            })?;
             
             let text = response_json["candidates"][0]["content"]["parts"][0]["text"]
                 .as_str()
-                .ok_or("Failed to extract text from Gemini response")?
+                .ok_or_else(|| {
+                    println!("Backend Error: Failed to extract text from Gemini response. Full response: {:?}", response_json);
+                    "Failed to extract text from Gemini response".to_string()
+                })?
                 .to_string();
 
+            println!("Backend: Gemini response received successfully");
             Ok(text)
         },
         "openai" => {
@@ -90,25 +113,38 @@ async fn analyze_canvas_internal(
                 "max_tokens": 1000
             });
 
+            println!("Backend: Sending request to OpenAI...");
             let response = client
                 .post(url)
                 .header("Authorization", format!("Bearer {}", api_key))
                 .json(&payload)
                 .send()
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| {
+                    println!("Backend Error: OpenAI network request failed: {}", e);
+                    e.to_string()
+                })?;
 
             if !response.status().is_success() {
+                let status = response.status();
                 let err_body = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-                return Err(format!("OpenAI API Error: {}", err_body));
+                println!("Backend Error: OpenAI API returned status {}: {}", status, err_body);
+                return Err(format!("OpenAI API Error ({}): {}", status, err_body));
             }
 
-            let response_json: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+            let response_json: serde_json::Value = response.json().await.map_err(|e| {
+                println!("Backend Error: Failed to parse OpenAI response: {}", e);
+                e.to_string()
+            })?;
             let text = response_json["choices"][0]["message"]["content"]
                 .as_str()
-                .ok_or("Failed to extract text from OpenAI response")?
+                .ok_or_else(|| {
+                    println!("Backend Error: Failed to extract text from OpenAI response. Full response: {:?}", response_json);
+                    "Failed to extract text from OpenAI response".to_string()
+                })?
                 .to_string();
 
+            println!("Backend: OpenAI response received successfully");
             Ok(text)
         },
         "anthropic" => {
@@ -135,6 +171,7 @@ async fn analyze_canvas_internal(
                 ]
             });
 
+            println!("Backend: Sending request to Anthropic...");
             let response = client
                 .post(url)
                 .header("x-api-key", api_key)
@@ -143,22 +180,37 @@ async fn analyze_canvas_internal(
                 .json(&payload)
                 .send()
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| {
+                    println!("Backend Error: Anthropic network request failed: {}", e);
+                    e.to_string()
+                })?;
 
             if !response.status().is_success() {
+                let status = response.status();
                 let err_body = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-                return Err(format!("Anthropic API Error: {}", err_body));
+                println!("Backend Error: Anthropic API returned status {}: {}", status, err_body);
+                return Err(format!("Anthropic API Error ({}): {}", status, err_body));
             }
 
-            let response_json: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+            let response_json: serde_json::Value = response.json().await.map_err(|e| {
+                println!("Backend Error: Failed to parse Anthropic response: {}", e);
+                e.to_string()
+            })?;
             let text = response_json["content"][0]["text"]
                 .as_str()
-                .ok_or("Failed to extract text from Anthropic response")?
+                .ok_or_else(|| {
+                    println!("Backend Error: Failed to extract text from Anthropic response. Full response: {:?}", response_json);
+                    "Failed to extract text from Anthropic response".to_string()
+                })?
                 .to_string();
 
+            println!("Backend: Anthropic response received successfully");
             Ok(text)
         },
-        _ => Err("Unsupported provider".to_string())
+        _ => {
+            println!("Backend Error: Unsupported provider: {}", provider);
+            Err("Unsupported provider".to_string())
+        }
     }
 }
 
